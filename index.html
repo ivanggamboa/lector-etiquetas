@@ -34,27 +34,54 @@ select{font:inherit;padding:10px;border:1px solid #9aa8b3;border-radius:8px;back
 .et{display:flex;width:100%;text-align:left;font-weight:400;align-items:center;gap:12px;margin:6px 0}
 .et b{font-size:18px}.et .c{width:28px;height:28px;border:2px solid #9aa8b3;border-radius:6px;flex:none;text-align:center;line-height:24px;font-weight:700}
 .et.si{background:#e0f3e7}.et.si b{text-decoration:line-through}.et.si .c{background:#1c7c43;border-color:#1c7c43;color:#fff}
+.et.pr{background:#fdf0c8}.et.pr .c{background:#e0a100;border-color:#e0a100;color:#222}
+.vistas{display:flex;gap:6px;margin-top:10px}
+.vistas button{flex:1;min-height:42px;padding:8px;background:#26394a;border-color:#3b4d5b;color:#fff}
+.vistas button[aria-pressed=true]{background:#fff;color:#152532}
+#tarjetas{display:grid;gap:10px;margin-top:8px}#tarjetas.chicas{grid-template-columns:1fr 1fr;gap:6px}
+.tj{position:relative;padding:0;border:3px solid #9aa8b3;border-radius:8px;overflow:hidden;background:#fff;aspect-ratio:297.64/184.25;width:100%;min-height:0}
+.tj canvas{display:block;width:100%;height:100%}
+.tj .sello{display:none}
+.tj.si,.tj.pr{border-width:6px}.tj.si{border-color:#1c7c43}.tj.pr{border-color:#e0a100}
+.tj.si .sello,.tj.pr .sello{display:flex;position:absolute;inset:0;align-items:flex-start;justify-content:flex-start;background:#1c7c4355}
+.tj.pr .sello{background:#e0a10055}
+.sello span{background:#1c7c43;color:#fff;font-size:20px;padding:6px 14px;border-radius:0 0 6px 0}
+.pr .sello span{background:#e0a100;color:#222}.chicas .sello span{font-size:12px;padding:3px 7px}
+dialog{border:0;border-radius:12px;padding:14px;width:min(94vw,560px);color:inherit}dialog::backdrop{background:#000a}
+dialog canvas{width:100%;border:1px solid #9aa8b3;border-radius:6px}dialog button{width:100%;margin-top:8px}
+dialog input{font:inherit;width:100%;padding:12px;border:1px solid #9aa8b3;border-radius:8px;margin-top:8px}
+.verde{background:#1c7c43;border-color:#1c7c43;color:#fff}.ambar{background:#f3c130;border-color:#e0a100}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header><span id="faltan"></span><span id="cuenta">Sin etiquetas</span><div class="barra"><i id="avance"></i></div></header>
+<header><span id="faltan"></span><span id="cuenta">Sin etiquetas</span><div class="barra"><i id="avance"></i></div><div class="vistas"><button id="verLista" aria-pressed="true">Lista</button><button id="verTarjetas" aria-pressed="false">Tarjetas</button></div></header>
 <main>
   <div id="camara" hidden><video id="video" playsinline muted></video></div>
   <div id="aviso" class="info" role="status" hidden></div>
+  <button id="problema" class="ambar" style="width:100%;margin-bottom:8px" hidden>Esta llegó con problema</button>
   <button id="escanear" class="principal">Escanear QR</button>
-  <div class="fila">
+  <div class="fila" id="acciones">
     <button id="linterna" hidden>Linterna</button>
     <button id="deshacer">Deshacer última</button>
     <button id="resumen">Enviar resumen</button>
   </div>
-  <label class="boton" style="display:block;text-align:center">Cargar PDF de etiquetas
+  <label class="boton" id="cargar" style="display:block;text-align:center">Cargar PDF de etiquetas
     <input id="archivo" type="file" accept="application/pdf,.pdf" multiple hidden></label>
   <div id="secuencias"></div>
-  <div class="fila"><select id="filtro" aria-label="Qué mostrar"><option value="faltan">Faltantes</option><option value="listas">Recibidas</option><option value="todas">Todas</option></select>
+  <div class="fila"><select id="filtro" aria-label="Qué mostrar"><option value="faltan">Faltantes</option><option value="listas">Recibidas</option><option value="problema">Con problema</option><option value="todas">Todas</option></select>
   <select id="filtroSec" aria-label="Secuencia"></select></div>
   <input id="buscar" type="search" placeholder="Buscar marca o número" autocomplete="off">
   <div id="lista"></div>
+  <button id="tamano" style="width:100%;margin-top:10px" hidden>Ver más chicas</button>
+  <div id="tarjetas" hidden></div>
+  <button id="pasar" style="width:100%;margin-top:20px">Compartir la app con un compañero</button>
+  <dialog id="dlg"><canvas id="dlgCanvas"></canvas><p id="dlgTexto"></p>
+    <button id="dlgOk" class="verde">Marcar recibida</button>
+    <input id="dlgNota" placeholder="Problema: llegaron 10 de 14, dobladas…" autocomplete="off">
+    <button id="dlgProb" class="ambar">Guardar con problema</button>
+    <button id="dlgNo">Quitar la marca</button>
+    <button id="dlgCerrar">Cerrar</button></dialog>
 </main>
 <script src="parser.js"></script>
 <script src="jsqr.js" onerror="void 0"></script>
@@ -84,6 +111,7 @@ function sonar(tipo) {
   o.start(); o.stop(audio.currentTime + (tipo === 'ok' ? 0.12 : 0.4));
 }
 
+let ultimaLeida = null;
 function procesar(codigo) {
   codigo = String(codigo).trim();
   const e = datos.et[codigo];
@@ -96,11 +124,13 @@ function procesar(codigo) {
     tipo = 'rep';
     avisar(tipo, `YA ESTABA LEÍDA (${new Date(e.ok).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })})\n${e.sec} · ${ficha(e)}`);
   } else {
-    tipo = 'ok';
+    tipo = 'ok'; ultimaLeida = codigo;
     e.ok = Date.now(); datos.hist.push(codigo);
     avisar(tipo, `✓ ${e.sec} · ${e.orden}\n${ficha(e)}`);
   }
+  if (tipo === 'rep') ultimaLeida = codigo;
   guardar(); pintar(); sonar(tipo);
+  $('problema').hidden = tipo === 'mal';
   return tipo;
 }
 
@@ -118,45 +148,126 @@ function pintar() {
   $('filtroSec').innerHTML = '<option value="">Todas las secuencias</option>' + secs.map(s => `<option>${esc(s)}</option>`).join('');
   $('filtroSec').value = secs.includes(fs) ? fs : '';
   const f = $('filtro').value, b = $('buscar').value.trim().toLowerCase(), sec = $('filtroSec').value;
-  const ver = t.filter(e => (f === 'todas' || (f === 'listas') === !!e.ok) && (!sec || e.sec === sec) &&
+  const ver = t.filter(e => (f === 'todas' || (f === 'problema' ? !!e.prob : (f === 'listas') === !!e.ok)) && (!sec || e.sec === sec) &&
     (!b || e.marca.toLowerCase().includes(b) || e.id.includes(b))).sort((x, y) => x.sec.localeCompare(y.sec) || parseInt(x.orden) - parseInt(y.orden));
-  $('lista').innerHTML = ver.map(e => `<button class="et ${e.ok ? 'si' : ''}" data-id="${e.id}"><span class="c">${e.ok ? '✓' : ''}</span><span><b>Marca ${esc(e.marca)}</b><small>Ø${esc(e.diam)} · ${e.cant} un · L ${e.largo} · ${miles(e.kg)} kg</small><small>${esc(e.sec)} · ${e.orden} · ${e.id}${e.mano ? ' · a mano' : ''}</small></span></button>`).join('')
-    || (t.length ? '<p>Nada que mostrar con este filtro.</p>' : '<p>Carga el PDF de etiquetas de AceroMax para empezar. Puedes elegir varios a la vez.</p>');
+  $('lista').innerHTML = ver.map(e => `<button class="et ${estado(e)}" data-id="${e.id}"><span class="c">${e.prob ? '!' : e.ok ? '✓' : ''}</span><span><b>Marca ${esc(e.marca)}</b><small>Ø${esc(e.diam)} · ${e.cant} un · L ${e.largo} · ${miles(e.kg)} kg</small><small>${esc(e.sec)} · ${e.orden} · ${e.id}${e.mano ? ' · a mano' : ''}</small>${e.prob ? `<small><b style="font-size:14px;text-decoration:none">${esc(e.prob)}</b></small>` : ''}</span></button>`).join('')
+    || (t.length ? '<p>Nada que mostrar con este filtro.</p>' : '<p>Carga el PDF de etiquetas de AceroMax para empezar. Puedes elegir varios a la vez, o compartirlo desde WhatsApp a esta app.</p>');
+  pintarTarjetas(ver);
 }
 
-$('archivo').onchange = async ev => {
+const estado = e => e.prob ? 'pr' : e.ok ? 'si' : '';
+
+// Guarda los PDF para poder mostrar las tarjetas. Si una etiqueta ya estaba, conserva su marca.
+async function cargar(archivos) {
   const res = []; let error = false;
-  for (const a of ev.target.files) {
+  for (const a of archivos) {
     try {
-      const r = await leerEtiquetasPDF(await a.arrayBuffer());
+      const buf = await a.arrayBuffer(), r = await leerEtiquetasPDF(buf);
+      const pdf = 'pdf/' + r.etiquetas[0].id;
+      await (await caches.open('tarjetas')).put(pdf, new Response(buf));
+      dibujantes.delete(pdf);
       let nuevas = 0;
-      for (const e of r.etiquetas) if (!datos.et[e.id]) { datos.et[e.id] = e; nuevas++; }
+      for (const e of r.etiquetas) { if (!datos.et[e.id]) nuevas++; datos.et[e.id] = Object.assign(datos.et[e.id] || {}, e, { pdf }); }
       const incompleto = r.declaradas !== r.etiquetas.length;
       if (incompleto) error = true;
-      res.push(`${r.etiquetas[0].sec}: ${nuevas} etiquetas nuevas` + (incompleto ? ` · OJO: leí ${r.etiquetas.length} de ${r.declaradas}` : ''));
+      res.push(`${r.etiquetas[0].sec}: ${nuevas ? nuevas + ' etiquetas nuevas' : 'ya estaba cargada, se mantienen las marcas'}` + (incompleto ? ` · OJO: leí ${r.etiquetas.length} de ${r.declaradas}` : ''));
     } catch (e) { error = true; res.push(`${a.name}: ${e.message}`); }
   }
-  ev.target.value = '';
-  guardar(); pintar(); avisar(error ? 'mal' : 'info', res.join('\n'));
+  firma = ''; guardar(); pintar(); avisar(error ? 'mal' : 'info', res.join('\n'));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-};
+}
+$('archivo').onchange = async ev => { await cargar([...ev.target.files]); ev.target.value = ''; };
 
-$('lista').onclick = ev => {
-  const b = ev.target.closest('[data-id]'); if (!b) return;
-  const e = datos.et[b.dataset.id];
-  if (e.ok) {
-    if (!confirm(`¿Desmarcar la marca ${e.marca} (${e.orden})?`)) return;
-    delete e.ok; delete e.mano; datos.hist = datos.hist.filter(x => x !== e.id);
-  } else {
-    if (!confirm(`¿Marcar a mano como recibida?\n${ficha(e)}`)) return;
-    e.ok = Date.now(); e.mano = true; datos.hist.push(e.id);
+async function recibirCompartidos() {
+  if (!location.search.includes('compartido')) return;
+  history.replaceState(null, '', './');
+  const c = await caches.open('compartidos'), archivos = [];
+  for (const k of await c.keys()) {
+    const r = await c.match(k);
+    archivos.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-nombre') || 'PDF')));
+    await c.delete(k);
   }
-  guardar(); pintar();
+  if (archivos.length) await cargar(archivos);
+}
+
+// Vista de tarjetas: se dibujan solo las que están en pantalla.
+const dibujantes = new Map();
+let vista = 'lista', firma = '';
+async function dibujarTarjeta(cv, e, ancho) {
+  if (!e.pdf) return false;
+  if (!dibujantes.has(e.pdf)) dibujantes.set(e.pdf, caches.open('tarjetas').then(c => c.match(e.pdf)).then(r => r ? r.arrayBuffer().then(crearDibujante) : null));
+  const d = await dibujantes.get(e.pdf);
+  if (d) await d(cv, e, ancho);
+  return !!d;
+}
+const ojo = new IntersectionObserver(l => l.forEach(i => {
+  const cv = i.target.querySelector('canvas'), e = datos.et[i.target.dataset.id];
+  if (!i.isIntersecting) { cv.width = cv.height = 0; return; }
+  if (e) dibujarTarjeta(cv, e, i.target.clientWidth * Math.min(devicePixelRatio || 1, 3));
+}), { rootMargin: '400px' });
+function pintarTarjetas(ver) {
+  if (vista !== 'tarjetas') return;
+  const z = $('tarjetas'), sinPdf = ver.filter(e => !e.pdf).length, nueva = ver.map(e => e.id).join();
+  if (nueva !== firma) {
+    firma = nueva; ojo.disconnect();
+    z.innerHTML = ver.filter(e => e.pdf).map(e => `<button class="tj" data-id="${e.id}" aria-label="Marca ${esc(e.marca)}"><canvas></canvas><span class="sello"><span></span></span></button>`).join('')
+      + (sinPdf ? `<p>${sinPdf} etiquetas se cargaron con la versión anterior. Vuelve a cargar su PDF para ver las tarjetas; no se pierde lo marcado.</p>` : '')
+      + (ver.length ? '' : '<p>No hay tarjetas con este filtro.</p>');
+    z.querySelectorAll('.tj').forEach(b => ojo.observe(b));
+  }
+  z.querySelectorAll('.tj').forEach(b => {
+    const e = datos.et[b.dataset.id];
+    b.className = 'tj ' + estado(e);
+    b.querySelector('.sello span').textContent = e.prob ? '! PROBLEMA' : e.ok ? '✓ RECIBIDA' : '';
+  });
+}
+function cambiarVista(v) {
+  vista = v; firma = '';
+  const t = v === 'tarjetas';
+  $('verLista').setAttribute('aria-pressed', !t); $('verTarjetas').setAttribute('aria-pressed', t);
+  $('tarjetas').hidden = $('tamano').hidden = !t;
+  $('lista').hidden = $('secuencias').hidden = $('cargar').hidden = $('pasar').hidden = t;
+  if (t) $('filtro').value = 'todas'; else { $('filtro').value = 'faltan'; ojo.disconnect(); $('tarjetas').innerHTML = ''; }
+  pintar();
+}
+$('verLista').onclick = () => cambiarVista('lista');
+$('verTarjetas').onclick = () => cambiarVista('tarjetas');
+$('tamano').onclick = () => { $('tamano').textContent = $('tarjetas').classList.toggle('chicas') ? 'Ver más grandes' : 'Ver más chicas'; firma = ''; pintar(); };
+
+// Ficha de una etiqueta: marcar, anotar problema o quitar la marca.
+let abierta = null;
+async function abrirFicha(id) {
+  const e = abierta = datos.et[id]; if (!e) return;
+  $('dlgTexto').textContent = `${e.sec} · ${e.orden} · ${ficha(e)} · ${miles(e.kg)} kg`;
+  $('dlgNota').value = e.prob || '';
+  $('dlgOk').hidden = !!e.ok && !e.prob; $('dlgOk').textContent = e.prob ? 'Recibida sin problema' : 'Marcar recibida';
+  $('dlgNo').hidden = !e.ok;
+  $('dlgCanvas').hidden = !e.pdf; $('dlg').showModal();
+  $('dlgCanvas').hidden = !await dibujarTarjeta($('dlgCanvas'), e, 1000).catch(() => false);
+}
+function cerrarFicha() { guardar(); pintar(); $('dlg').close(); }
+const recibir = e => { if (!e.ok) { e.ok = Date.now(); e.mano = true; datos.hist.push(e.id); } };
+$('dlgOk').onclick = () => { recibir(abierta); delete abierta.prob; cerrarFicha(); };
+$('dlgProb').onclick = () => {
+  const n = $('dlgNota').value.trim();
+  if (!n) { $('dlgNota').focus(); return; }
+  recibir(abierta); abierta.prob = n; cerrarFicha();
+};
+$('dlgNo').onclick = () => { desmarcar(abierta); datos.hist = datos.hist.filter(x => x !== abierta.id); cerrarFicha(); };
+$('dlgCerrar').onclick = () => $('dlg').close();
+const desmarcar = e => { delete e.ok; delete e.mano; delete e.prob; };
+$('lista').onclick = $('tarjetas').onclick = ev => { const b = ev.target.closest('[data-id]'); if (b) abrirFicha(b.dataset.id); };
+$('problema').onclick = () => { abrirFicha(ultimaLeida); $('dlgNota').focus(); };
+$('pasar').onclick = async () => {
+  const url = location.origin + location.pathname;
+  try { if (navigator.share) await navigator.share({ title: 'Revisión de descarga', url }); else { await navigator.clipboard.writeText(url); avisar('info', 'Enlace copiado.'); } } catch (e) {}
 };
 $('secuencias').onclick = ev => {
   const s = ev.target.dataset.quitar;
   if (!s || !confirm(`¿Quitar ${s} del teléfono? Se pierde lo que llevas revisado de esa secuencia.`)) return;
+  const pdfs = new Set(lista().filter(e => e.sec === s && e.pdf).map(e => e.pdf));
   for (const e of lista()) if (e.sec === s) delete datos.et[e.id];
+  caches.open('tarjetas').then(c => pdfs.forEach(p => { c.delete(p); dibujantes.delete(p); }));
   datos.hist = datos.hist.filter(x => datos.et[x]);
   if (!lista().length) datos.ajenas = [];
   guardar(); pintar();
@@ -164,7 +275,7 @@ $('secuencias').onclick = ev => {
 $('deshacer').onclick = () => {
   const id = datos.hist.pop(), e = datos.et[id];
   if (!e) return avisar('info', 'No hay nada que deshacer.');
-  delete e.ok; delete e.mano; guardar(); pintar(); avisar('info', `Desmarcada: ${ficha(e)}`);
+  desmarcar(e); guardar(); pintar(); $('problema').hidden = true; avisar('info', `Desmarcada: ${ficha(e)}`);
 };
 $('filtro').onchange = $('filtroSec').onchange = $('buscar').oninput = pintar;
 
@@ -176,6 +287,8 @@ function textoResumen() {
     l.push('', `${s} ${g[0].desc}: ${g.length - f.length} de ${g.length} recibidas`);
     if (f.length) l.push(`Faltan ${f.length} (${miles(f.reduce((a, e) => a + e.kg, 0))} kg):`, ...f.map(e => `- ${ficha(e)} (${e.orden})`));
   }
+  const pr = t.filter(e => e.prob);
+  if (pr.length) l.push('', 'Con problema:', ...pr.map(e => `- ${e.sec} ${ficha(e)} (${e.orden}): ${e.prob}`));
   if (datos.ajenas.length) l.push('', 'Leídas que no están en la lista:', ...datos.ajenas.map(x => '- ' + x));
   return l.join('\n');
 }
@@ -237,7 +350,7 @@ $('escanear').onclick = async () => {
   $('linterna').hidden = !(pista.getCapabilities && pista.getCapabilities().torch);
   while (flujo === mio) {
     try {
-      const c = $('video').readyState >= 2 && await leer($('video'));
+      const c = !$('dlg').open && $('video').readyState >= 2 && await leer($('video'));
       // El mismo QR no se vuelve a procesar mientras siga frente a la cámara.
       if (c && flujo === mio) { if (c !== ultimo || Date.now() - visto > 2500) { ultimo = c; procesar(c); } visto = Date.now(); }
     } catch (e) {}
@@ -248,6 +361,7 @@ $('linterna').onclick = () => { luz = !luz; pista.applyConstraints({ advanced: [
 document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) parar(); });
 
 pintar();
+recibirCompartidos();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
