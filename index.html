@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#152532">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Descarga">
+<title>Revisión de descarga</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono.svg">
+<link rel="apple-touch-icon" href="icono.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#eef1f3;color:#152532;padding-bottom:30px}
+header{position:sticky;top:0;z-index:5;background:#152532;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 12px}
+#cuenta{font-size:26px;font-weight:700}
+#faltan{float:right;font-size:16px;padding-top:8px}
+.barra{height:8px;background:#3b4d5b;border-radius:4px;margin-top:6px;overflow:hidden}
+.barra i{display:block;height:100%;width:0;background:#39c46d}
+main{padding:12px;max-width:700px;margin:auto}
+button,.boton{font:inherit;font-weight:600;border:1px solid #9aa8b3;background:#fff;color:#152532;border-radius:8px;padding:12px 14px;min-height:48px;cursor:pointer}
+.principal{background:#c8102e;border-color:#c8102e;color:#fff;width:100%;font-size:20px;padding:16px}
+.fila{display:flex;gap:8px;margin:10px 0}.fila>*{flex:1;text-align:center}
+#camara{position:relative;background:#000;border-radius:10px;overflow:hidden;margin-bottom:8px}
+video{display:block;width:100%;height:46vh;object-fit:cover}
+#camara::after{content:"";position:absolute;left:50%;top:50%;width:170px;height:170px;transform:translate(-50%,-50%);border:3px solid #fff;border-radius:12px;pointer-events:none}
+#aviso{padding:14px;border-radius:8px;font-weight:700;font-size:18px;margin:8px 0;white-space:pre-line}
+.ok{background:#1c7c43;color:#fff}.rep{background:#f3c130;color:#222}.mal{background:#b3001b;color:#fff}.info{background:#dbe4ea}
+input[type=search]{font:inherit;width:100%;padding:12px;border:1px solid #9aa8b3;border-radius:8px;min-height:48px}
+select{font:inherit;padding:10px;border:1px solid #9aa8b3;border-radius:8px;background:#fff;min-height:48px;width:100%}
+.sec{background:#fff;border-radius:8px;padding:10px 12px;margin:8px 0;display:flex;align-items:center;gap:10px}
+.sec div{flex:1}.sec small,.et small{color:#4c5d69;display:block}
+.et{display:flex;width:100%;text-align:left;font-weight:400;align-items:center;gap:12px;margin:6px 0}
+.et b{font-size:18px}.et .c{width:28px;height:28px;border:2px solid #9aa8b3;border-radius:6px;flex:none;text-align:center;line-height:24px;font-weight:700}
+.et.si{background:#e0f3e7}.et.si b{text-decoration:line-through}.et.si .c{background:#1c7c43;border-color:#1c7c43;color:#fff}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><span id="faltan"></span><span id="cuenta">Sin etiquetas</span><div class="barra"><i id="avance"></i></div></header>
+<main>
+  <div id="camara" hidden><video id="video" playsinline muted></video></div>
+  <div id="aviso" class="info" role="status" hidden></div>
+  <button id="escanear" class="principal">Escanear QR</button>
+  <div class="fila">
+    <button id="linterna" hidden>Linterna</button>
+    <button id="deshacer">Deshacer última</button>
+    <button id="resumen">Enviar resumen</button>
+  </div>
+  <label class="boton" style="display:block;text-align:center">Cargar PDF de etiquetas
+    <input id="archivo" type="file" accept="application/pdf,.pdf" multiple hidden></label>
+  <div id="secuencias"></div>
+  <div class="fila"><select id="filtro" aria-label="Qué mostrar"><option value="faltan">Faltantes</option><option value="listas">Recibidas</option><option value="todas">Todas</option></select>
+  <select id="filtroSec" aria-label="Secuencia"></select></div>
+  <input id="buscar" type="search" placeholder="Buscar marca o número" autocomplete="off">
+  <div id="lista"></div>
+</main>
+<script src="parser.js"></script>
+<script src="jsqr.js" onerror="void 0"></script>
+<script>
+const $ = id => document.getElementById(id);
+const CLAVE = 'descarga-v1';
+let datos = { et: {}, hist: [], ajenas: [] };
+try { datos = Object.assign(datos, JSON.parse(localStorage.getItem(CLAVE) || '{}')); } catch (e) {}
+const guardar = () => {
+  try { localStorage.setItem(CLAVE, JSON.stringify(datos)); }
+  catch (e) { avisar('mal', 'No se pudo guardar en el teléfono. No cierres la app.'); }
+};
+const lista = () => Object.values(datos.et);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const miles = n => Math.round(n).toLocaleString('es-CL');
+const ficha = e => `Marca ${e.marca} · Ø${e.diam} · ${e.cant} un · L ${e.largo}`;
+
+function avisar(tipo, texto) { const a = $('aviso'); a.className = tipo; a.textContent = texto; a.hidden = false; }
+
+let audio;
+function sonar(tipo) {
+  if (navigator.vibrate) navigator.vibrate(tipo === 'ok' ? 80 : [150, 80, 150]);
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = tipo === 'ok' ? 1100 : tipo === 'rep' ? 500 : 220;
+  g.gain.value = 0.3; o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + (tipo === 'ok' ? 0.12 : 0.4));
+}
+
+function procesar(codigo) {
+  codigo = String(codigo).trim();
+  const e = datos.et[codigo];
+  let tipo;
+  if (!e) {
+    tipo = 'mal';
+    if (!datos.ajenas.includes(codigo)) datos.ajenas.push(codigo);
+    avisar(tipo, `NO ESTÁ EN LA LISTA\n${codigo}`);
+  } else if (e.ok) {
+    tipo = 'rep';
+    avisar(tipo, `YA ESTABA LEÍDA (${new Date(e.ok).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })})\n${e.sec} · ${ficha(e)}`);
+  } else {
+    tipo = 'ok';
+    e.ok = Date.now(); datos.hist.push(codigo);
+    avisar(tipo, `✓ ${e.sec} · ${e.orden}\n${ficha(e)}`);
+  }
+  guardar(); pintar(); sonar(tipo);
+  return tipo;
+}
+
+function pintar() {
+  const t = lista(), si = t.filter(e => e.ok);
+  $('cuenta').textContent = t.length ? `${si.length} de ${t.length}` : 'Sin etiquetas';
+  $('faltan').textContent = t.length ? (si.length === t.length ? 'Completo' : `Faltan ${t.length - si.length}`) : '';
+  $('avance').style.width = (t.length ? si.length / t.length * 100 : 0) + '%';
+  const secs = [...new Set(t.map(e => e.sec))].sort();
+  $('secuencias').innerHTML = secs.map(s => {
+    const g = t.filter(e => e.sec === s), l = g.filter(e => e.ok);
+    return `<div class="sec"><div><b>${esc(s)}</b> ${l.length} de ${g.length}<small>${esc(g[0].desc)} · ${miles(g.reduce((a, e) => a + e.kg, 0))} kg</small></div><button data-quitar="${esc(s)}">Quitar</button></div>`;
+  }).join('');
+  const fs = $('filtroSec').value;
+  $('filtroSec').innerHTML = '<option value="">Todas las secuencias</option>' + secs.map(s => `<option>${esc(s)}</option>`).join('');
+  $('filtroSec').value = secs.includes(fs) ? fs : '';
+  const f = $('filtro').value, b = $('buscar').value.trim().toLowerCase(), sec = $('filtroSec').value;
+  const ver = t.filter(e => (f === 'todas' || (f === 'listas') === !!e.ok) && (!sec || e.sec === sec) &&
+    (!b || e.marca.toLowerCase().includes(b) || e.id.includes(b))).sort((x, y) => x.sec.localeCompare(y.sec) || parseInt(x.orden) - parseInt(y.orden));
+  $('lista').innerHTML = ver.map(e => `<button class="et ${e.ok ? 'si' : ''}" data-id="${e.id}"><span class="c">${e.ok ? '✓' : ''}</span><span><b>Marca ${esc(e.marca)}</b><small>Ø${esc(e.diam)} · ${e.cant} un · L ${e.largo} · ${miles(e.kg)} kg</small><small>${esc(e.sec)} · ${e.orden} · ${e.id}${e.mano ? ' · a mano' : ''}</small></span></button>`).join('')
+    || (t.length ? '<p>Nada que mostrar con este filtro.</p>' : '<p>Carga el PDF de etiquetas de AceroMax para empezar. Puedes elegir varios a la vez.</p>');
+}
+
+$('archivo').onchange = async ev => {
+  const res = []; let error = false;
+  for (const a of ev.target.files) {
+    try {
+      const r = await leerEtiquetasPDF(await a.arrayBuffer());
+      let nuevas = 0;
+      for (const e of r.etiquetas) if (!datos.et[e.id]) { datos.et[e.id] = e; nuevas++; }
+      const incompleto = r.declaradas !== r.etiquetas.length;
+      if (incompleto) error = true;
+      res.push(`${r.etiquetas[0].sec}: ${nuevas} etiquetas nuevas` + (incompleto ? ` · OJO: leí ${r.etiquetas.length} de ${r.declaradas}` : ''));
+    } catch (e) { error = true; res.push(`${a.name}: ${e.message}`); }
+  }
+  ev.target.value = '';
+  guardar(); pintar(); avisar(error ? 'mal' : 'info', res.join('\n'));
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+};
+
+$('lista').onclick = ev => {
+  const b = ev.target.closest('[data-id]'); if (!b) return;
+  const e = datos.et[b.dataset.id];
+  if (e.ok) {
+    if (!confirm(`¿Desmarcar la marca ${e.marca} (${e.orden})?`)) return;
+    delete e.ok; delete e.mano; datos.hist = datos.hist.filter(x => x !== e.id);
+  } else {
+    if (!confirm(`¿Marcar a mano como recibida?\n${ficha(e)}`)) return;
+    e.ok = Date.now(); e.mano = true; datos.hist.push(e.id);
+  }
+  guardar(); pintar();
+};
+$('secuencias').onclick = ev => {
+  const s = ev.target.dataset.quitar;
+  if (!s || !confirm(`¿Quitar ${s} del teléfono? Se pierde lo que llevas revisado de esa secuencia.`)) return;
+  for (const e of lista()) if (e.sec === s) delete datos.et[e.id];
+  datos.hist = datos.hist.filter(x => datos.et[x]);
+  if (!lista().length) datos.ajenas = [];
+  guardar(); pintar();
+};
+$('deshacer').onclick = () => {
+  const id = datos.hist.pop(), e = datos.et[id];
+  if (!e) return avisar('info', 'No hay nada que deshacer.');
+  delete e.ok; delete e.mano; guardar(); pintar(); avisar('info', `Desmarcada: ${ficha(e)}`);
+};
+$('filtro').onchange = $('filtroSec').onchange = $('buscar').oninput = pintar;
+
+function textoResumen() {
+  const t = lista(), l = [`Revisión de descarga ${new Date().toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}`];
+  if (t[0]) l.push(t[0].obra);
+  for (const s of [...new Set(t.map(e => e.sec))].sort()) {
+    const g = t.filter(e => e.sec === s), f = g.filter(e => !e.ok);
+    l.push('', `${s} ${g[0].desc}: ${g.length - f.length} de ${g.length} recibidas`);
+    if (f.length) l.push(`Faltan ${f.length} (${miles(f.reduce((a, e) => a + e.kg, 0))} kg):`, ...f.map(e => `- ${ficha(e)} (${e.orden})`));
+  }
+  if (datos.ajenas.length) l.push('', 'Leídas que no están en la lista:', ...datos.ajenas.map(x => '- ' + x));
+  return l.join('\n');
+}
+$('resumen').onclick = async () => {
+  if (!lista().length) return avisar('info', 'Primero carga un PDF.');
+  const text = textoResumen();
+  try {
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); avisar('info', 'Resumen copiado. Pégalo en WhatsApp.'); }
+  } catch (e) { if (e.name !== 'AbortError') avisar('mal', 'No se pudo compartir el resumen.'); }
+};
+
+// Cámara: usa el lector propio del teléfono y, si no existe, jsQR.
+let flujo = null, pista = null, luz = false, ultimo = '', visto = 0;
+async function crearLector() {
+  if ('BarcodeDetector' in window) {
+    try {
+      if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+        const d = new BarcodeDetector({ formats: ['qr_code'] });
+        return async v => {
+          const cx = v.videoWidth / 2, cy = v.videoHeight / 2;
+          const dist = c => Math.hypot(c.boundingBox.x + c.boundingBox.width / 2 - cx, c.boundingBox.y + c.boundingBox.height / 2 - cy);
+          const r = (await d.detect(v)).sort((a, b) => dist(a) - dist(b))[0];
+          return r && r.rawValue;
+        };
+      }
+    } catch (e) {}
+  }
+  if (window.jsQR) {
+    const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+    return async v => {
+      const lado = Math.min(v.videoWidth, v.videoHeight) * 0.7, n = Math.min(600, Math.round(lado));
+      c.width = c.height = n;
+      x.drawImage(v, (v.videoWidth - lado) / 2, (v.videoHeight - lado) / 2, lado, lado, 0, 0, n, n);
+      const r = jsQR(x.getImageData(0, 0, n, n).data, n, n, { inversionAttempts: 'dontInvert' });
+      return r && r.data;
+    };
+  }
+  return null;
+}
+function parar() {
+  if (flujo) flujo.getTracks().forEach(t => t.stop());
+  flujo = pista = null; luz = false;
+  $('camara').hidden = $('linterna').hidden = true; $('escanear').textContent = 'Escanear QR';
+}
+$('escanear').onclick = async () => {
+  if (flujo) return parar();
+  if (!lista().length) return avisar('info', 'Primero carga el PDF de etiquetas.');
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
+  const leer = await crearLector();
+  if (!leer) return avisar('mal', 'Este navegador no puede leer QR. Marca a mano desde la lista.');
+  try {
+    flujo = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch (e) { return avisar('mal', 'No se pudo abrir la cámara. Revisa que la app tenga permiso.'); }
+  const mio = flujo;
+  pista = flujo.getVideoTracks()[0];
+  $('video').srcObject = flujo; $('camara').hidden = false; $('escanear').textContent = 'Detener cámara';
+  await $('video').play();
+  $('linterna').hidden = !(pista.getCapabilities && pista.getCapabilities().torch);
+  while (flujo === mio) {
+    try {
+      const c = $('video').readyState >= 2 && await leer($('video'));
+      // El mismo QR no se vuelve a procesar mientras siga frente a la cámara.
+      if (c && flujo === mio) { if (c !== ultimo || Date.now() - visto > 2500) { ultimo = c; procesar(c); } visto = Date.now(); }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 120));
+  }
+};
+$('linterna').onclick = () => { luz = !luz; pista.applyConstraints({ advanced: [{ torch: luz }] }).catch(() => {}); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) parar(); });
+
+pintar();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
